@@ -1,0 +1,21 @@
+name: Flutter CI
+on:
+  workflow_call:
+    inputs:
+      flutter-version:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ inputs.flutter-version }}
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
