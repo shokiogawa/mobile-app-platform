@@ -1,0 +1,100 @@
+name: Flutter ios Firebase distribution
+on:
+  workflow_call:
+    inputs:
+      bundle-id:
+        type: string
+        required: true
+      firebase-app-id:
+        type: string
+        default: ''
+      prepare-command:
+        type: string
+        default: ''
+      flutter-version-file:
+        type: string
+        default: '.fvmrc'
+    secrets:
+      FIREBASE_APP_ID:
+        required: false
+      FIREBASE_SERVICE_ACCOUNT_JSON:
+        required: false
+      FIREBASE_TESTERS:
+        required: false
+      IOS_CERTIFICATE_BASE64:
+        required: false
+      IOS_CERTIFICATE_PASSWORD:
+        required: false
+      IOS_PROFILE_BASE64:
+        required: false
+      IOS_EXPORT_OPTIONS_BASE64:
+        required: false
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-latest
+    env:
+      IOS_BUNDLE_ID: ${{ inputs.bundle-id }}
+      FIREBASE_APP_ID: ${{ inputs.firebase-app-id || secrets.FIREBASE_APP_ID }}
+      FIREBASE_CREDENTIALS: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+      TESTERS: ${{ secrets.FIREBASE_TESTERS }}
+      CERTIFICATE: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
+      CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+      PROFILE: ${{ secrets.IOS_PROFILE_BASE64 }}
+      EXPORT_OPTIONS: ${{ secrets.IOS_EXPORT_OPTIONS_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: ${{ inputs.flutter-version-file }}
+          channel: stable
+          cache: true
+      - name: Prepare app
+        if: inputs.prepare-command != ''
+        run: ${{ inputs.prepare-command }}
+      - run: flutter pub get
+      - name: Verify unsigned iOS build
+        run: flutter build ios --release --no-codesign --build-number "${{ github.run_number }}"
+      - name: Sign and export IPA
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.CERTIFICATE != '' && env.PROFILE != '' && env.EXPORT_OPTIONS != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP/ios-signing"
+          mkdir -p "$tmp"
+          printf '%s' "$CERTIFICATE" | base64 -D > "$tmp/cert.p12"
+          printf '%s' "$PROFILE" | base64 -D > "$tmp/profile.mobileprovision"
+          printf '%s' "$EXPORT_OPTIONS" | base64 -D > "$tmp/export.plist"
+          security create-keychain -p "$GITHUB_RUN_ID" "$tmp/build.keychain-db"
+          security set-keychain-settings -lut 21600 "$tmp/build.keychain-db"
+          security unlock-keychain -p "$GITHUB_RUN_ID" "$tmp/build.keychain-db"
+          security import "$tmp/cert.p12" -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$tmp/build.keychain-db"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$GITHUB_RUN_ID" "$tmp/build.keychain-db"
+          security list-keychains -d user -s "$tmp/build.keychain-db"
+          security cms -D -i "$tmp/profile.mobileprovision" > "$tmp/profile.plist"
+          uuid=$(/usr/libexec/PlistBuddy -c 'Print UUID' "$tmp/profile.plist")
+          team=$(/usr/libexec/PlistBuddy -c 'Print TeamIdentifier:0' "$tmp/profile.plist")
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          cp "$tmp/profile.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$uuid.mobileprovision"
+          cp "$tmp/profile.mobileprovision" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$uuid.mobileprovision"
+          flutter build ios --release --config-only --no-codesign --build-number "$GITHUB_RUN_NUMBER"
+          xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release -destination 'generic/platform=iOS' -archivePath "$tmp/Runner.xcarchive" PRODUCT_BUNDLE_IDENTIFIER="$IOS_BUNDLE_ID" DEVELOPMENT_TEAM="$team" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" PROVISIONING_PROFILE_SPECIFIER="$uuid" archive
+          xcodebuild -exportArchive -archivePath "$tmp/Runner.xcarchive" -exportPath build/ios/ipa -exportOptionsPlist "$tmp/export.plist"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.CERTIFICATE != '' && env.PROFILE != '' && env.EXPORT_OPTIONS != ''
+        with:
+          name: ios-ipa
+          path: build/ios/ipa/*.ipa
+      - name: Distribute iOS
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.CERTIFICATE != '' && env.PROFILE != '' && env.EXPORT_OPTIONS != '' && env.FIREBASE_APP_ID != '' && env.FIREBASE_CREDENTIALS != '' && env.TESTERS != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          cred="$(mktemp)"
+          trap 'rm -f "$cred"' EXIT
+          printf '%s' "$FIREBASE_CREDENTIALS" > "$cred"
+          export GOOGLE_APPLICATION_CREDENTIALS="$cred"
+          ipa="$(find build/ios/ipa -name '*.ipa' -print -quit)"
+          test -n "$ipa"
+          npx --yes firebase-tools appdistribution:distribute "$ipa" --app "$FIREBASE_APP_ID" --testers "$TESTERS" --release-notes "GitHub build $GITHUB_RUN_NUMBER"
