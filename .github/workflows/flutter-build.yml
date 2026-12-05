@@ -1,0 +1,47 @@
+name: Flutter build
+on:
+  workflow_call:
+    inputs:
+      platform:
+        required: true
+        type: string
+      flutter-version-file:
+        type: string
+        default: '.fvmrc'
+      flutter-version:
+        type: string
+        default: ''
+      prepare-command:
+        type: string
+        default: ''
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ${{ inputs.platform == 'ios' && 'macos-latest' || 'ubuntu-latest' }}
+    steps:
+      - name: Validate platform
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          case "$PLATFORM" in android|ios) ;; *) exit 1 ;; esac
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        if: inputs.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: ${{ inputs.flutter-version-file }}
+          flutter-version: ${{ inputs.flutter-version }}
+          channel: stable
+          cache: true
+      - name: Prepare app
+        if: inputs.prepare-command != ''
+        run: ${{ inputs.prepare-command }}
+      - run: flutter pub get
+      - if: inputs.platform == 'android'
+        run: flutter build apk --release
+      - if: inputs.platform == 'ios'
+        run: flutter build ios --release --no-codesign
