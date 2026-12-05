@@ -3,19 +3,42 @@ on:
   workflow_call:
     inputs:
       flutter-version:
-        required: true
         type: string
+        default: ''
+      flutter-version-file:
+        type: string
+        default: ''
+      prepare-command:
+        type: string
+        default: ''
+      skip-empty-tests:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   check:
+    name: Analyze and test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ inputs.flutter-version }}
+          flutter-version-file: ${{ inputs.flutter-version-file }}
+          channel: stable
           cache: true
+      - name: Prepare app
+        if: inputs.prepare-command != ''
+        run: ${{ inputs.prepare-command }}
       - run: flutter pub get
       - run: flutter analyze
-      - run: flutter test
+      - name: Tests
+        env:
+          SKIP_EMPTY_TESTS: ${{ inputs.skip-empty-tests }}
+        run: |
+          if [ "$SKIP_EMPTY_TESTS" = true ] && ! { [ -d test ] && find test -name '*_test.dart' -print -quit | grep -q .; }; then
+            echo "No tests found"
+          else
+            flutter test
+          fi
