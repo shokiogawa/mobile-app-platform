@@ -1,0 +1,50 @@
+name: Sync Google Drive assets
+on:
+  workflow_call:
+    inputs:
+      target-branch:
+        description: Branch to check out and push asset changes to
+        type: string
+        required: true
+      sync-script:
+        description: Python entry point in the caller repository
+        type: string
+        default: scripts/sync_drive_assets.py
+    secrets:
+      GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON:
+        required: true
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/${{ inputs.target-branch }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install conversion tools
+        run: |
+          python -m pip install 'google-api-python-client>=2,<3' 'google-auth>=2,<3' 'Pillow>=11,<13'
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Import assets
+        env:
+          GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON }}
+          SYNC_SCRIPT: ${{ inputs.sync-script }}
+        run: python -- "$SYNC_SCRIPT"
+      - name: Commit changed assets
+        env:
+          TARGET_BRANCH: ${{ inputs.target-branch }}
+        run: |
+          git add -- assets/
+          if git diff --cached --quiet; then
+            echo "No asset changes"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'chore: sync Google Drive assets'
+          git push origin "HEAD:refs/heads/$TARGET_BRANCH"
