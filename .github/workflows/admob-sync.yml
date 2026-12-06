@@ -1,0 +1,44 @@
+name: AdMob ID sync
+on:
+  workflow_call:
+    inputs:
+      spec:
+        required: true
+        type: string
+      platform_ref:
+        required: true
+        type: string
+    secrets:
+      ADMOB_CLIENT_ID:
+        required: true
+      ADMOB_CLIENT_SECRET:
+        required: true
+      ADMOB_REFRESH_TOKEN:
+        required: true
+      ADMOB_PUBLISHER_ID:
+        required: true
+permissions:
+  contents: read
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: shokiogawa/mobile-app-platform
+          ref: ${{ inputs.platform_ref }}
+          path: platform-tools
+      - name: Resolve IDs
+        env:
+          ADMOB_CLIENT_ID: ${{ secrets.ADMOB_CLIENT_ID }}
+          ADMOB_CLIENT_SECRET: ${{ secrets.ADMOB_CLIENT_SECRET }}
+          ADMOB_REFRESH_TOKEN: ${{ secrets.ADMOB_REFRESH_TOKEN }}
+          ADMOB_PUBLISHER_ID: ${{ secrets.ADMOB_PUBLISHER_ID }}
+          SPEC: ${{ inputs.spec }}
+        run: python3 platform-tools/scripts/admob/sync.py --spec "$SPEC" --output generated/admob.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: admob-config
+          path: generated/admob.json
+          if-no-files-found: error
