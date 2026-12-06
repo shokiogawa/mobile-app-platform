@@ -1,0 +1,62 @@
+name: Upload approved AI asset
+on:
+  workflow_call:
+    inputs:
+      platform-ref:
+        type: string
+        required: true
+      root-folder:
+        type: string
+        required: true
+      kind:
+        type: string
+        required: true
+      name:
+        type: string
+        required: true
+      source-host:
+        type: string
+        required: true
+    secrets:
+      DRIVE_UPLOAD_ADC_JSON:
+        required: true
+      ASSET_SOURCE_URL:
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: asset-upload-${{ inputs.root-folder }}
+  cancel-in-progress: false
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: shokiogawa/mobile-app-platform
+          ref: ${{ inputs.platform-ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Drive client
+        run: python -m pip install 'google-api-python-client>=2,<3' 'google-auth>=2,<3'
+      - name: Upload approved asset
+        env:
+          DRIVE_UPLOAD_ADC_JSON: ${{ secrets.DRIVE_UPLOAD_ADC_JSON }}
+          ASSET_SOURCE_URL: ${{ secrets.ASSET_SOURCE_URL }}
+          ROOT_FOLDER: ${{ inputs.root-folder }}
+          ASSET_KIND: ${{ inputs.kind }}
+          ASSET_NAME: ${{ inputs.name }}
+          SOURCE_HOST: ${{ inputs.source-host }}
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          creds="$(mktemp)"
+          trap 'rm -f "$creds"' EXIT
+          printf '%s' "$DRIVE_UPLOAD_ADC_JSON" > "$creds"
+          export GOOGLE_APPLICATION_CREDENTIALS="$creds"
+          unset DRIVE_UPLOAD_ADC_JSON
+          python scripts/assets/upload.py --root-folder "$ROOT_FOLDER" --kind "$ASSET_KIND" --name "$ASSET_NAME" --url-env ASSET_SOURCE_URL --allow-host "$SOURCE_HOST"
