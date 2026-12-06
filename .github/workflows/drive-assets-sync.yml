@@ -14,7 +14,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: drive-asset-sync
+  group: drive-asset-sync-${{ inputs.target-branch }}
   cancel-in-progress: false
 jobs:
   sync:
@@ -34,7 +34,7 @@ jobs:
       - name: Import assets
         env:
           GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON }}
-                  IMPORT_SCRIPT: ${{ inputs.import-script }}
+          IMPORT_SCRIPT: ${{ inputs.import-script }}
         run: python "$IMPORT_SCRIPT"
       - name: Commit changed assets
         env:
